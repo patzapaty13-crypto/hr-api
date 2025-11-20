@@ -1,88 +1,88 @@
 // server.js
-// -------------------- ส่วน import library ที่ต้องใช้ --------------------
+// =================== ส่วน import library ที่จำเป็น ===================
 
 // ใช้ส่งอีเมลออกจากเซิร์ฟเวอร์
 const nodemailer = require("nodemailer");
 
-// ใช้สร้าง token แบบสุ่ม (เอาไว้ทำลิงก์อนุมัติในอีเมล)
+// ใช้สร้างค่า token แบบสุ่มเอาไปฝังในลิงก์อีเมล
 const crypto = require("crypto");
 
-// ใช้สร้างเว็บเซิร์ฟเวอร์และกำหนด route ต่าง ๆ
+// ใช้สร้างเว็บเซิร์ฟเวอร์ HTTP และกำหนด route ต่าง ๆ
 const express = require("express");
 
-// เปิดให้ domain อื่น (เช่น React ที่รันบน localhost:3000) เรียก API นี้ได้
+// เปิดให้เว็บอื่น (เช่น React ที่รันบนพอร์ต 3000) เรียก API นี้ได้
 const cors = require("cors");
 
-// ใช้สร้างและตรวจสอบ JWT token (สำหรับ auth/login)
+// ใช้สร้าง/ตรวจสอบ JWT token สำหรับระบบ login
 const jwt = require("jsonwebtoken");
 
-// ใช้ hash และตรวจสอบรหัสผ่าน
+// ใช้ hash และตรวจรหัสผ่าน
 const bcrypt = require("bcryptjs");
 
-// โหลดตัวแปรจากไฟล์ .env มาไว้ใน process.env (เช่น JWT_SECRET, SMTP_HOST ฯลฯ)
+// โหลดค่าตัวแปรจากไฟล์ .env เข้า process.env (เช่น JWT_SECRET, SMTP_HOST ฯลฯ)
 require("dotenv").config();
 
 
-// -------------------- ตั้งค่าพื้นฐานของแอป --------------------
+// =================== ตั้งค่าพื้นฐานของแอป ===================
 
-// สร้าง instance ของ Express (คือตัวเว็บเซิร์ฟเวอร์)
+// สร้าง instance ของ Express (ตัวนี้คือ web server ของเรา)
 const app = express();
 
-// port ที่เซิร์ฟเวอร์จะฟังอยู่
-// - ถ้ามี PORT ใน environment (เช่นตอนรันบน Render) ก็ใช้ค่านั้น
-// - ถ้าไม่มี ให้ใช้ 4000 เวลา dev บนเครื่อง
+// PORT ที่เซิร์ฟเวอร์จะใช้ฟัง request
+// - บน Render จะส่งค่า PORT ผ่าน environment มาให้
+// - ตอน dev บนเครื่อง ถ้าไม่มีก็ใช้ 4000
 const PORT = process.env.PORT || 4000;
 
-// secret key สำหรับเซ็น JWT
-// - ถ้าใน .env ไม่มี JWT_SECRET ให้ fallback เป็น "dev-secret" (ใช้เฉพาะตอน dev)
+// secret key สำหรับเซ็น JWT token
+// - ถ้าใน .env ไม่มี JWT_SECRET → ใช้ "dev-secret" เฉพาะตอน dev
 const JWT_SECRET = process.env.JWT_SECRET || "dev-secret";
 
-// base URL ของ backend
-// - ใช้ตอนสร้างลิงก์อนุมัติในอีเมล
-// - ตอนรันบน Render ให้ตั้ง APP_BASE_URL เป็น https://xxx.onrender.com
+// base URL ของ backend เอาไว้สร้างลิงก์ในอีเมล
+// - บนเครื่อง: http://localhost:4000
+// - บน Render: https://hr-api-1.onrender.com (ตั้งใน ENV APP_BASE_URL)
 const APP_BASE_URL = process.env.APP_BASE_URL || `http://localhost:${PORT}`;
 
 
-// -------------------- การตั้งค่าอีเมลสำหรับอนุมัติผ่าน email --------------------
+// =================== การตั้งค่าอีเมล / email approval ===================
 
-// array เก็บ token สำหรับการอนุมัติผ่านอีเมล
-// แต่ละ token จะมีข้อมูล: { token, requestId, role, expiresAt, used }
+// array เก็บ token สำหรับอนุมัติผ่านอีเมล
+// รูปแบบแต่ละตัว: { token, requestId, role, expiresAt, used }
 const emailTokens = [];
 
-// สร้าง transporter ของ Nodemailer จากค่าที่ตั้งใน .env
+// สร้าง Nodemailer transporter สำหรับส่งเมล
 const transporter = nodemailer.createTransport({
-  // host ของ SMTP (เช่น smtp.gmail.com หรือ smtp.mailtrap.io)
+  // host ของ SMTP เช่น smtp.gmail.com หรือ smtp.mailtrap.io
   host: process.env.SMTP_HOST,
-  // port ของ SMTP (เช่น 587 หรือ 465)
+  // port ของ SMTP เช่น 587 (TLS) หรือ 465 (SSL)
   port: Number(process.env.SMTP_PORT) || 587,
-  // ถ้าใช้ port 465 (SSL) ให้ secure = true, แต่ถ้า 587 (TLS) ให้ secure = false
+  // ถ้าใช้ 465 ให้ secure = true, ถ้า port อื่นให้ false
   secure: Number(process.env.SMTP_PORT) === 465,
-  // ข้อมูล auth สำหรับล็อกอิน SMTP
+  // ข้อมูลล็อกอินเข้า SMTP
   auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS,
+    user: process.env.SMTP_USER, // อีเมลผู้ส่ง
+    pass: process.env.SMTP_PASS, // รหัสผ่านหรือ app password
   },
 });
 
 
-// -------------------- middleware ทั่วไป --------------------
+// =================== middleware ทั่วไป (ใช้ทุก request) ===================
 
-// อนุญาตให้ทุก origin เรียก API นี้ได้ (ถ้าอยากจำกัดทีหลังค่อยมาแก้)
+// อนุญาตให้ทุก origin เรียก API นี้ได้ (เช่น React localhost:3000)
 app.use(cors());
 
-// แปลง JSON ใน body ของ request ให้มาอยู่ใน req.body ได้เลย
+// ให้ Express แปลง JSON body ให้กลายเป็น object ใน req.body ให้อัตโนมัติ
 app.use(express.json());
 
 
-// -------------------- mock users จำลองผู้ใช้ในระบบ --------------------
-// ยังไม่ใช้ DB จริง แค่เก็บใน memory เพื่อให้ flow ทำงานก่อน
+// =================== mock users (จำลองผู้ใช้) ===================
+// ตอนนี้ยังไม่ใช้ฐานข้อมูล เก็บไว้ใน memory ให้ระบบทำงานได้ก่อน
 
 const users = [
   {
     id: 1,
     name: "HR User",
     email: "hr@example.com",
-    // สร้าง hash ของรหัสผ่าน "hr123" (salt rounds = 10)
+    // Hash ของรหัสผ่าน "hr123" (รันทุกครั้งที่ start server แต่โอเคใช้ทดสอบ)
     passwordHash: bcrypt.hashSync("hr123", 10),
     role: "HR", // สิทธิ์ = HR
   },
@@ -103,71 +103,70 @@ const users = [
 ];
 
 
-// -------------------- mock ข้อมูลคำขออัตรา (Headcount Requests) --------------------
-// ยังเก็บใน memory เหมือนเดิม (ยังไม่ใช้ฐานข้อมูล)
+// =================== mock headcount requests (คำขออัตรา) ===================
 
+// ข้อมูลคำขอตัวอย่าง เริ่มต้นมี 1 รายการ
 let headcountRequests = [
   {
     id: 1,
-    positionTitle: "อาจารย์ประจำสาขาคอมพิวเตอร์ธุรกิจ", // ชื่อตำแหน่งที่ขออัตรา
-    department: "คณะวิทยาการจัดการ", // หน่วยงาน/คณะ
-    requestedByUserId: 2, // id ของคนที่ขอ (เช่น HEAD)
-    status: "HR_REVIEW", // สถานะรวม
-    // ขั้นตอนปัจจุบัน: HR -> HEAD -> RECTOR -> DONE
-    currentStep: "HR",
+    positionTitle: "อาจารย์ประจำสาขาคอมพิวเตอร์ธุรกิจ", // ชื่อตำแหน่ง
+    department: "คณะวิทยาการจัดการ",                       // หน่วยงาน/คณะ
+    requestedByUserId: 2,                                    // ใครเป็นคนขอ (HEAD)
+    status: "HR_REVIEW",                                     // สถานะรวม
+    currentStep: "HR",                                       // ขั้นตอน: HR -> HEAD -> RECTOR -> DONE
   },
 ];
 
-// ตัวนับ id สำหรับคำขอใหม่
+// ตัวนับ id คำขอใหม่
 let nextHeadcountId = 2;
 
 
-// -------------------- ฟังก์ชันช่วยเกี่ยวกับอีเมลอนุมัติ --------------------
+// =================== ฟังก์ชันช่วยสำหรับ email approval ===================
 
-// สร้าง token สำหรับการอนุมัติผ่านอีเมล
+// สร้าง token สำหรับอนุมัติผ่านอีเมลและเก็บไว้ใน memory
 function createEmailToken(requestId, role) {
-  // สร้าง random bytes แล้วแปลงเป็น string ในรูป hex
+  // random 24 bytes แล้วแปลงเป็น string hex (ยาว ๆ เดายาก)
   const token = crypto.randomBytes(24).toString("hex");
 
-  // set วันหมดอายุ (ตรงนี้กำหนด 7 วัน)
+  // กำหนดวันหมดอายุ (ที่นี่ตั้งเป็น 7 วัน)
   const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
 
-  // เก็บรายละเอียด token ไว้ใน array
+  // เก็บข้อมูล token ไว้ใช้ทีหลังตอนมีคนคลิกลิงก์ในเมล
   emailTokens.push({
-    token,        // token ที่จะใส่ในลิงก์
+    token,        // token ที่ฝังใน URL
     requestId,    // id ของคำขอที่เกี่ยวข้อง
-    role,         // role ที่มีสิทธิ์ใช้ลิงก์นี้ (HEAD หรือ RECTOR)
-    expiresAt,    // เวลา timestamp ที่ลิงก์หมดอายุ
-    used: false,  // flag ว่าใช้ไปแล้วหรือยัง
+    role,         // สิทธิ์ของลิงก์นี้ (HEAD หรือ RECTOR)
+    expiresAt,    // timestamp ที่หมดอายุ
+    used: false,  // ยังไม่ถูกใช้
   });
 
-  // คืน token กลับไปให้คนเรียกใช้
+  // คืน token ไปให้คนเรียกใช้
   return token;
 }
 
-// ส่งอีเมลอนุมัติให้ role ที่กำหนด (เช่นส่งให้ HEAD หรือ RECTOR)
+// ส่งอีเมลให้ผู้ที่ต้องอนุมัติในขั้นต่อไป (HEAD หรือ RECTOR)
 async function sendApprovalEmail(request, nextRole) {
-  // หา user ที่มี role ตรงกับ nextRole (เช่น "HEAD")
+  // หา user ที่มี role ตรงกับ nextRole เช่น "HEAD"
   const recipient = users.find((u) => u.role === nextRole);
   if (!recipient) {
     console.warn("ไม่พบผู้ใช้ที่มี role:", nextRole);
     return;
   }
 
-  // ถ้าไม่มีการ config SMTP ไว้ ก็ไม่ต้องพยายามส่ง (กัน crash)
+  // ถ้าไม่ได้ตั้งค่า SMTP_* ใน .env ให้ข้ามการส่งเมล (กัน crash)
   if (!process.env.SMTP_HOST || !process.env.SMTP_USER) {
-    console.warn("ยังไม่ได้ตั้งค่า SMTP_* ใน .env / Render, ข้ามการส่งเมล");
+    console.warn("ยังไม่ได้ config SMTP_* → ข้ามการส่งอีเมล");
     return;
   }
 
-  // สร้าง token และลิงก์อนุมัติจากอีเมล
+  // สร้าง token สำหรับอนุมัติ และ URL ที่จะใส่ในอีเมล
   const token = createEmailToken(request.id, nextRole);
   const approveUrl = `${APP_BASE_URL}/email/approve/${token}`;
 
   // หัวข้อเมล
   const subject = `Headcount Request #${request.id} - ${request.positionTitle}`;
 
-  // เนื้อหาของอีเมล (ใช้ HTML)
+  // เนื้อหาเมล (HTML)
   const html = `
     <p>มีคำขออัตราใหม่รอการอนุมัติ</p>
     <ul>
@@ -186,12 +185,12 @@ async function sendApprovalEmail(request, nextRole) {
     <p>หมายเหตุ: ลิงก์นี้ใช้ได้ครั้งเดียวและจะหมดอายุใน 7 วัน</p>
   `;
 
-  // เรียก Nodemailer ส่งเมลออก
+  // เรียก Nodemailer ส่งอีเมล
   await transporter.sendMail({
-    from: `"HR System" <${process.env.SMTP_USER}>`, // ชื่อผู้ส่ง
+    from: `"HR System" <${process.env.SMTP_USER}>`, // from address
     to: recipient.email,                            // อีเมลผู้รับ
-    subject,                                        // หัวข้อ
-    html,                                           // เนื้อหา HTML
+    subject,
+    html,
   });
 
   console.log(
@@ -200,74 +199,71 @@ async function sendApprovalEmail(request, nextRole) {
 }
 
 
-// -------------------- middleware ตรวจ token (ต้อง login) --------------------
+// =================== middleware ตรวจ token (ต้อง login) ===================
 
-// ใช้กับ route ที่ต้องการให้ผู้ใช้ login มาก่อน
 function authMiddleware(req, res, next) {
-  // อ่าน header Authorization ออกมา
+  // อ่าน header Authorization
   const authHeader = req.headers.authorization;
 
-  // ถ้าไม่มี header นี้ แปลว่ายังไม่ได้ login
+  // ถ้าไม่มี header นี้ แปลว่ายังไม่ login
   if (!authHeader) {
     return res.status(401).json({ message: "Missing Authorization header" });
   }
 
-  // header จะมีรูปแบบ "Bearer <token>" → ตัดคำว่า "Bearer " ออก
+  // header จะเป็นรูป "Bearer <token>" → ตัดคำว่า Bearer ออก
   const token = authHeader.replace("Bearer ", "");
 
   try {
-    // ตรวจสอบว่า token ถูกและยังไม่หมดอายุ
+    // ตรวจ token ด้วย JWT_SECRET
     const payload = jwt.verify(token, JWT_SECRET);
-    // เก็บข้อมูล user ใส่ req.user เพื่อใช้ใน route ถัด ๆ ไป
+    // เก็บข้อมูล user จาก token ใส่ req.user
     req.user = payload;
-    // ส่งต่อให้ middleware หรือ handler ถัดไป
+    // ส่งต่อไป handler ถัดไป
     next();
   } catch (err) {
-    // ถ้า token ไม่ถูกต้องหรือหมดอายุแล้ว
+    // ถ้า token ผิด/หมดอายุ → ให้ 401
     return res.status(401).json({ message: "Invalid or expired token" });
   }
 }
 
 
-// -------------------- middleware ตรวจ role --------------------
-// ใช้บอกว่า route นี้อนุญาตเฉพาะ role อะไรบ้าง
+// =================== middleware ตรวจ role ===================
+// ใช้กับ route ที่ต้องการจำกัดสิทธิ์เฉพาะ role บางประเภท
 
 function requireRole(roles) {
-  // roles = array เช่น ["HR", "HEAD"]
+  // roles เป็น array เช่น ["HR", "HEAD"]
   return (req, res, next) => {
-    // ถ้ายังไม่มี req.user (ยังไม่ได้ login) หรือ role ของ user ไม่อยู่ใน list
+    // ถ้ายังไม่มี req.user หรือ role ของ user ไม่อยู่ใน list
     if (!req.user || !roles.includes(req.user.role)) {
       return res.status(403).json({ message: "Forbidden" });
     }
-    // ผ่านเงื่อนไขแล้ว → ไปต่อ
+    // ผ่าน → ไปต่อ
     next();
   };
 }
 
 
-// -------------------- route ทดสอบว่าระบบยังรันอยู่ไหม --------------------
+// =================== route ทดสอบว่าระบบยังรันอยู่ไหม ===================
 
 app.get("/", (req, res) => {
-  // ส่งข้อความสั้น ๆ กลับไป ถ้าเห็นแปลว่า API ทำงานอยู่
+  // ถ้าเปิด / แล้วเห็นข้อความนี้ แปลว่า API ทำงานอยู่
   res.send("HR API is running");
 });
 
 
-// -------------------- route /auth/login (เข้าสู่ระบบ) --------------------
+// =================== route login: POST /auth/login ===================
 
 app.post("/auth/login", (req, res) => {
-  // ดึง email และ password ที่ผู้ใช้ส่งมาใน body
+  // ดึง email / password จาก body
   const { email, password } = req.body;
 
-  // หา user ที่มี email ตรงกัน
+  // หา user จาก email
   const user = users.find((u) => u.email === email);
-
-  // ถ้าไม่เจอ user เลย → แจ้งว่า credentials ไม่ถูกต้อง
   if (!user) {
     return res.status(401).json({ message: "Invalid credentials" });
   }
 
-  // ตรวจสอบว่ารหัสผ่านที่ส่งมา ตรงกับ hash ที่เก็บไว้ไหม
+  // ตรวจสอบรหัสผ่าน
   const isPasswordValid = bcrypt.compareSync(password, user.passwordHash);
   if (!isPasswordValid) {
     return res.status(401).json({ message: "Invalid credentials" });
@@ -284,7 +280,7 @@ app.post("/auth/login", (req, res) => {
   // สร้าง token อายุ 8 ชั่วโมง
   const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "8h" });
 
-  // ส่ง token + ข้อมูล user (ไม่รวม passwordHash) กลับไปให้ frontend
+  // ส่ง token + ข้อมูล user กลับไป
   res.json({
     token,
     user: {
@@ -297,27 +293,25 @@ app.post("/auth/login", (req, res) => {
 });
 
 
-// -------------------- ดึงรายการคำขออัตราทั้งหมด --------------------
-// ใช้ในหน้า Approvals เพื่อโหลด list
+// =================== ดึงรายการคำขอทั้งหมด ===================
 
 app.get("/api/headcount-requests", authMiddleware, (req, res) => {
-  // ส่ง array ทั้งก้อนกลับไปให้ frontend
+  // ส่ง array headcountRequests ทั้งก้อนกลับไป
   res.json(headcountRequests);
 });
 
 
-// -------------------- สร้างคำขออัตราใหม่ --------------------
-// ใช้เมื่อ HR/HEAD กรอกฟอร์มแล้วกด "บันทึกคำขอใหม่"
+// =================== สร้างคำขอใหม่ (HR / HEAD) ===================
+// เมื่อ HR/HEAD กรอกฟอร์มแล้วกด "บันทึกคำขอใหม่"
 
 app.post(
   "/api/headcount-requests",
-  authMiddleware,              // ต้อง login ก่อน
-  requireRole(["HR", "HEAD"]), // เฉพาะคนที่มี role HR หรือ HEAD เท่านั้นที่สร้างได้
-  (req, res) => {
-    // ดึงชื่อตำแหน่งและหน่วยงานจาก body
+  authMiddleware,              // ต้อง login
+  requireRole(["HR", "HEAD"]), // เฉพาะ HR และ HEAD
+  async (req, res) => {        // ใช้ async เพราะจะ await sendApprovalEmail
     const { positionTitle, department } = req.body;
 
-    // validation แบบง่าย ๆ → ห้ามว่าง
+    // validation แบบง่าย ๆ
     if (!positionTitle || !department) {
       return res
         .status(400)
@@ -326,113 +320,115 @@ app.post(
 
     // สร้าง object คำขอใหม่
     const newRequest = {
-      id: nextHeadcountId++,          // ใช้ตัวนับ nextHeadcountId แล้ว +1
-      positionTitle,                  // ชื่อตำแหน่งจากแบบฟอร์ม
-      department,                     // หน่วยงานจากแบบฟอร์ม
-      requestedByUserId: req.user.userId, // คนที่สร้างคำขอ = user ปัจจุบัน
-      status: "HR_REVIEW",            // เริ่มจากสถานะ HR_REVIEW
-      currentStep: "HR",              // ขั้นตอนแรกคือ HR
+      id: nextHeadcountId++,
+      positionTitle,
+      department,
+      requestedByUserId: req.user.userId,
+      status: "HR_REVIEW",
+      currentStep: "HR",
     };
 
-    // เพิ่มคำขอใหม่เข้า array ใน memory
+    // เก็บคำขอใหม่ไว้ใน memory
     headcountRequests.push(newRequest);
 
-    // ส่งสถานะ 201 (created) + object คำขอกลับไป
+    // ส่งอีเมลให้ HEAD อนุมัติจากเมลได้เลย
+    try {
+      await sendApprovalEmail(newRequest, "HEAD");
+    } catch (err) {
+      console.error("ส่งอีเมลตอนสร้างคำขอใหม่ไม่สำเร็จ:", err);
+    }
+
+    // ส่งกลับไปให้ frontend
     res.status(201).json(newRequest);
   }
 );
 
 
-// -------------------- เปลี่ยนขั้นอนุมัติ (advance step) --------------------
-// HR (currentStep=HR) -> HEAD -> RECTOR -> DONE
-// จุดนี้เราจะ "ผูก" กับอีเมลด้วย: ถ้า HR หรือ HEAD กดอนุมัติในระบบ จะส่งเมลหา step ถัดไปทันที
+// =================== เปลี่ยนขั้นอนุมัติ (advance step) ===================
+// HR (currentStep=HR) → HEAD → RECTOR → DONE
 
 app.patch(
   "/api/headcount-requests/:id/advance",
-  authMiddleware, // ต้อง login
+  authMiddleware,
   async (req, res) => {
-    // ดึง id จาก URL แล้วแปลงเป็น number
+    // อ่าน id จาก URL
     const id = parseInt(req.params.id, 10);
 
-    // หาคำขอที่มี id ตรงกัน
+    // หา request ตาม id
     const request = headcountRequests.find((r) => r.id === id);
 
-    // ถ้าไม่เจอ ให้ตอบ 404
     if (!request) {
       return res.status(404).json({ message: "ไม่พบคำขอนี้" });
     }
 
-    // เคสที่ 1: HR อนุมัติ → ส่งต่อให้ HEAD และส่งเมลหา HEAD
+    // เคส 1: HR อนุมัติในระบบ
     if (req.user.role === "HR" && request.currentStep === "HR") {
-      request.currentStep = "HEAD";        // เปลี่ยน step เป็น HEAD
-      request.status = "HEAD_REVIEW";      // สถานะรวมเป็น HEAD_REVIEW
+      request.currentStep = "HEAD";
+      request.status = "HEAD_REVIEW";
 
-      // ลองส่งอีเมลไปให้ HEAD ถ้า config SMTP ครบ
+      // ส่งเมลให้ HEAD อนุมัติ (อีกที) หรือใช้กรณีไม่ได้ใช้ตอน create
       try {
         await sendApprovalEmail(request, "HEAD");
       } catch (err) {
-        console.error("ส่งเมลไปหา HEAD ไม่สำเร็จ:", err);
+        console.error("ส่งอีเมลไปหา HEAD ไม่สำเร็จ:", err);
       }
 
-      // เคสที่ 2: HEAD อนุมัติ → ส่งต่อให้ RECTOR และส่งเมลหา RECTOR
+    // เคส 2: HEAD อนุมัติในระบบ
     } else if (req.user.role === "HEAD" && request.currentStep === "HEAD") {
-      request.currentStep = "RECTOR";      // ต่อไปเป็นขั้นผู้บริหาร
-      request.status = "RECTOR_REVIEW";    // สถานะรวมเป็น RECTOR_REVIEW
+      request.currentStep = "RECTOR";
+      request.status = "RECTOR_REVIEW";
 
+      // ส่งเมลให้ RECTOR อนุมัติ
       try {
         await sendApprovalEmail(request, "RECTOR");
       } catch (err) {
-        console.error("ส่งเมลไปหา RECTOR ไม่สำเร็จ:", err);
+        console.error("ส่งอีเมลไปหา RECTOR ไม่สำเร็จ:", err);
       }
 
-      // เคสที่ 3: RECTOR อนุมัติ → จบกระบวนการ
+    // เคส 3: RECTOR อนุมัติในระบบ
     } else if (req.user.role === "RECTOR" && request.currentStep === "RECTOR") {
-      request.currentStep = "DONE";        // ขั้นตอนจบแล้ว
-      request.status = "APPROVED";         // สถานะเป็น APPROVED (อนุมัติเรียบร้อย)
+      request.currentStep = "DONE";
+      request.status = "APPROVED";
 
-      // ไม่ต้องส่งเมลต่อ เพราะ workflow จบแล้ว
+      // จบ flow ไม่ต้องส่งเมลต่อแล้ว
 
-      // ถ้าไม่เข้าเงื่อนไขใด ๆ ด้านบน แปลว่า role ไม่ตรงกับ step ปัจจุบัน
+    // ถ้า role / step ไม่ตรงตาม logic
     } else {
       return res.status(400).json({
         message: "คุณไม่มีสิทธิ์อนุมัติในขั้นตอนนี้",
       });
     }
 
-    // ส่ง object request ที่อัปเดตแล้วกลับไป
+    // ส่ง request ที่อัปเดตแล้วกลับไป
     res.json(request);
   }
 );
 
 
-// -------------------- route อนุมัติผ่านลิงก์ในอีเมล --------------------
-// เมื่อผู้อนุมัติคลิกลิงก์ เช่น https://.../email/approve/<token>
+// =================== อนุมัติผ่านลิงก์ในอีเมล ===================
+// เมื่อผู้อนุมัติคลิก URL เช่น /email/approve/<token>
 
 app.get("/email/approve/:token", async (req, res) => {
-  // อ่าน token จาก URL
   const { token } = req.params;
 
   // หา token ใน emailTokens
   const tokenEntry = emailTokens.find((t) => t.token === token);
 
-  // ถ้าไม่เจอ token เลย
   if (!tokenEntry) {
     return res
       .status(400)
       .send("<h2>ลิงก์ไม่ถูกต้อง หรือถูกใช้ไปแล้ว</h2>");
   }
 
-  // ถ้า token นี้ถูกใช้ไปแล้ว
   if (tokenEntry.used) {
     return res.status(400).send("<h2>ลิงก์นี้ถูกใช้ไปแล้ว</h2>");
   }
 
-  // ถ้าลิงก์หมดอายุ
   if (tokenEntry.expiresAt < Date.now()) {
     return res.status(400).send("<h2>ลิงก์หมดอายุแล้ว</h2>");
   }
 
-  // หา request ที่เกี่ยวข้องกับ token นี้
+  // หา request ที่ token นั้นผูกอยู่
   const request = headcountRequests.find(
     (r) => r.id === tokenEntry.requestId
   );
@@ -441,23 +437,20 @@ app.get("/email/approve/:token", async (req, res) => {
     return res.status(404).send("<h2>ไม่พบคำขอนี้</h2>");
   }
 
-  // ตรวจว่าขั้นตอนของคำขอ ตรงกับ role ที่ลิงก์นี้มีสิทธิ์หรือไม่
+  // ตรวจว่า step ปัจจุบันตรงกับ role ของ token หรือไม่
   if (request.currentStep !== tokenEntry.role) {
     return res
       .status(400)
       .send("<h2>ขั้นตอนของคำขอไม่ตรงกับสิทธิ์ของลิงก์นี้</h2>");
   }
 
-  // ------------- กรณี HEAD คลิกลิงก์อนุมัติจากอีเมล -------------
+  // กรณี HEAD คลิกจากอีเมล
   if (tokenEntry.role === "HEAD") {
-    // HEAD อนุมัติ → ส่งต่อให้ RECTOR
     request.currentStep = "RECTOR";
     request.status = "RECTOR_REVIEW";
-
-    // mark ว่า token นี้ใช้แล้ว
     tokenEntry.used = true;
 
-    // ส่งเมลแจ้งให้ RECTOR อนุมัติต่อ
+    // ส่งเมลให้ RECTOR ต่อ
     try {
       await sendApprovalEmail(request, "RECTOR");
     } catch (err) {
@@ -470,12 +463,10 @@ app.get("/email/approve/:token", async (req, res) => {
     `);
   }
 
-  // ------------- กรณี RECTOR คลิกลิงก์อนุมัติจากอีเมล -------------
+  // กรณี RECTOR คลิกจากอีเมล
   if (tokenEntry.role === "RECTOR") {
-    // RECTOR อนุมัติ → จบ workflow
     request.currentStep = "DONE";
     request.status = "APPROVED";
-
     tokenEntry.used = true;
 
     return res.send(`
@@ -486,14 +477,13 @@ app.get("/email/approve/:token", async (req, res) => {
     `);
   }
 
-  // ถ้า role อื่นที่เราไม่ได้ handle
+  // ถ้า role แปลก ๆ
   return res.status(400).send("<h2>role ของลิงก์นี้ไม่ถูกต้อง</h2>");
 });
 
 
-// -------------------- เริ่มเปิดเซิร์ฟเวอร์ --------------------
+// =================== เริ่มเปิดเซิร์ฟเวอร์ ===================
 
 app.listen(PORT, () => {
-  // log ขึ้น console เพื่อเช็คว่ารันสำเร็จ
   console.log(`HR API is running on port ${PORT}`);
 });
